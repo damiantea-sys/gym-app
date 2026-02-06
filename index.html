@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GymFlow Pro</title>
+    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.min.js"></script>
+    <style>
+        :root { 
+            --primary: #6366f1; 
+            --bg: #0f172a; 
+            --card: #1e293b; 
+            --text: #f8fafc; 
+            --accent: #22c55e;
+        }
+        
+        body { 
+            font-family: 'Segoe UI', Roboto, sans-serif; 
+            background: var(--bg); 
+            color: var(--text); 
+            margin: 0; 
+            padding-bottom: 80px; 
+        }
+
+        .header { padding: 20px; text-align: center; background: var(--card); border-bottom: 1px solid #334155; }
+        
+        /* Contenedor de Shorts más pequeño */
+        #shortsGrid { 
+            display: grid; 
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); 
+            gap: 15px; 
+            padding: 15px; 
+        }
+
+        .short-card { 
+            background: var(--card); 
+            border-radius: 12px; 
+            overflow: hidden; 
+            border: 1px solid #334155;
+            transition: transform 0.2s;
+        }
+
+        /* Ajuste de tamaño del video */
+        .video-wrapper { 
+            position: relative; 
+            padding-bottom: 130%; /* Proporción más compacta */
+            height: 0; 
+            background: #000; 
+        }
+        .video-wrapper iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; }
+
+        .info { padding: 10px; font-size: 0.85rem; }
+        .badge { background: var(--primary); font-size: 0.65rem; padding: 2px 6px; border-radius: 4px; display: inline-block; margin-top: 5px; }
+
+        .form-group { padding: 15px; display: flex; flex-direction: column; gap: 10px; }
+        input, select, textarea { 
+            width: 100%; padding: 12px; background: #334155; border: 1px solid #475569; 
+            color: white; border-radius: 8px; box-sizing: border-box; 
+        }
+
+        .btn { 
+            padding: 12px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; width: 100%;
+            margin-top: 5px;
+        }
+        .btn-save { background: var(--accent); color: white; }
+        .btn-export { background: #64748b; color: white; margin: 15px; width: calc(100% - 30px); }
+
+        .view { display: none; }
+        .view.active { display: block; }
+
+        .tab-bar { 
+            position: fixed; bottom: 0; width: 100%; background: var(--card); 
+            display: flex; height: 65px; border-top: 1px solid #334155; 
+        }
+        .tab-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 0.75rem; color: #94a3b8; cursor: pointer; }
+        .tab-item.active { color: var(--primary); border-top: 2px solid var(--primary); }
+    </style>
+</head>
+<body>
+
+    <div id="view-list" class="view active">
+        <div class="header"><h2>📋 Mis Sesiones</h2></div>
+        <div class="form-group">
+            <input type="text" id="buscador" placeholder="🔍 Buscar ejercicio..." onkeyup="render()">
+            <select id="filtroTipo" onchange="render()"></select>
+        </div>
+        <button class="btn btn-export" onclick="exportarExcel()">📥 Descargar Excel (.xlsx)</button>
+        <div id="shortsGrid"></div>
+    </div>
+
+    <div id="view-add" class="view">
+        <div class="header"><h2>➕ Nuevo Registro</h2></div>
+        <div class="form-group">
+            <input type="text" id="titulo" placeholder="Ejercicio (ej: Press Banca)">
+            <input type="text" id="musculoNuevo" placeholder="O añade nuevo músculo...">
+            <select id="tipoSelect"></select>
+            <div style="display: flex; gap: 5px;">
+                <input type="number" id="series" placeholder="Series">
+                <input type="number" id="reps" placeholder="Reps">
+            </div>
+            <textarea id="notas" placeholder="Notas o sensaciones..."></textarea>
+            <input type="text" id="url" placeholder="URL de YouTube Short">
+            <button class="btn btn-save" onclick="guardar()">GUARDAR EN BITÁCORA</button>
+        </div>
+    </div>
+
+    <nav class="tab-bar">
+        <div class="tab-item active" onclick="switchView('view-list', 0)">🏠<span>Lista</span></div>
+        <div class="tab-item" onclick="switchView('view-add', 1)">➕<span>Añadir</span></div>
+    </nav>
+
+    <script>
+        // --- BASE DE DATOS Y ESTADO ---
+        let db = JSON.parse(localStorage.getItem('gymFlowDB')) || [];
+        let musculos = JSON.parse(localStorage.getItem('musculosDB')) || ["Pecho", "Espalda", "Pierna", "Brazos"];
+
+        function actualizarSelects() {
+            const selects = [document.getElementById('filtroTipo'), document.getElementById('tipoSelect')];
+            selects.forEach((sel, index) => {
+                sel.innerHTML = index === 0 ? '<option value="Todos">Todos los músculos</option>' : '';
+                musculos.forEach(m => {
+                    sel.innerHTML += `<option value="${m}">${m}</option>`;
+                });
+            });
+        }
+
+        function switchView(id, idx) {
+            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+            document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+            document.querySelectorAll('.tab-item')[idx].classList.add('active');
+        }
+
+        function guardar() {
+            const t = document.getElementById('titulo').value;
+            const url = document.getElementById('url').value;
+            const mNuevo = document.getElementById('musculoNuevo').value;
+            let cat = mNuevo || document.getElementById('tipoSelect').value;
+            
+            if(!t || !url) return alert("Nombre y URL son obligatorios");
+
+            // Si es un músculo nuevo, lo guardamos
+            if(mNuevo && !musculos.includes(mNuevo)) {
+                musculos.push(mNuevo);
+                localStorage.setItem('musculosDB', JSON.stringify(musculos));
+                actualizarSelects();
+            }
+
+            // Extraer ID de YouTube Short
+            const idVideo = url.split('/').filter(p => p).pop().split('?')[0];
+            
+            const registro = {
+                id: Date.now(),
+                t,
+                cat,
+                series: document.getElementById('series').value || 0,
+                reps: document.getElementById('reps').value || 0,
+                notas: document.getElementById('notas').value || "",
+                embed: `https://www.youtube.com/embed/${idVideo}`,
+                fecha: new Date().toLocaleDateString()
+            };
+
+            db.push(registro);
+            localStorage.setItem('gymFlowDB', JSON.stringify(db));
+            
+            // Limpiar y volver
+            document.querySelectorAll('input, textarea').forEach(i => i.value = '');
+            render();
+            switchView('view-list', 0);
+        }
+
+        function render() {
+            const container = document.getElementById('shortsGrid');
+            const buscador = document.getElementById('buscador').value.toLowerCase();
+            const filtro = document.getElementById('filtroTipo').value;
+
+            const filtrados = db.filter(i => 
+                (i.t.toLowerCase().includes(buscador)) && 
+                (filtro === 'Todos' || i.cat === filtro)
+            );
+
+            container.innerHTML = filtrados.map((item) => `
+                <div class="short-card">
+                    <div class="video-wrapper">
+                        <iframe src="${item.embed}" loading="lazy" allowfullscreen></iframe>
+                    </div>
+                    <div class="info">
+                        <strong>${item.t}</strong><br>
+                        <span class="badge">${item.cat}</span><br>
+                        <small>🔢 ${item.series}x${item.reps}</small><br>
+                        <small style="color:#94a3b8; font-size:10px;">${item.notas.substring(0, 20)}...</small>
+                        <button onclick="borrar(${item.id})" style="float:right; background:none; border:none; color:#ef4444; cursor:pointer;">✕</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function borrar(id) {
+            if(confirm('¿Eliminar esta sesión?')) {
+                db = db.filter(i => i.id !== id);
+                localStorage.setItem('gymFlowDB', JSON.stringify(db));
+                render();
+            }
+        }
+
+        function exportarExcel() {
+            if(db.length === 0) return alert("No hay datos para exportar");
+            const ws = XLSX.utils.json_to_sheet(db);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Rutina");
+            XLSX.writeFile(wb, "MiRutinaGym.xlsx");
+        }
+
+        // Inicialización
+        actualizarSelects();
+        render();
+    </script>
+</body>
+</html>
